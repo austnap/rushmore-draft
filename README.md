@@ -1,47 +1,64 @@
-# Mount Rushmore Draft
+# Mount Rushmore Games
 
-A live snake draft for you and your friends. Nobody needs an account. Hosted free on GitHub Pages, with a free Firebase database keeping everyone in sync.
+Live at **https://rushmore.austin-napierski.com**
+
+Friends sign in with Google, join a lobby, snake-draft their Mount Rushmore, then rank each other's picks. Results feed an all-time leaderboard that includes the original 11 rounds.
+
+## How a game works
+
+1. Anyone signed in taps **Host a game**, picks a topic (or **Surprise me**), the number of picks and an optional pick clock.
+2. They send the lobby link. Friends tap **Join the draft**. The host can also add someone without an account and pick for them.
+3. The host taps **Start**. The order is shuffled and snakes back and forth each round.
+4. Only the drafter on the clock can pick. Their phone buzzes and the tab title changes when it's their turn. Duplicate picks are blocked.
+5. When the last pick is in, every drafter ranks the other mountains from best to worst. Ballots stay secret.
+6. The host taps **Reveal**. Rankings are scored with Borda points: with 5 teams ranked, 1st gets 5 points and last gets 1. Ties go to whoever has more first-place votes.
+7. The results go into **Past games** and the **Leaderboard**, along with every ballot.
+
+## One-time setup
+
+### 1. Point the subdomain at GitHub
+
+At the company that manages `austin-napierski.com` (GoDaddy, Namecheap, Squarespace, Cloudflare or another), add a DNS record:
+
+| Type  | Name / Host | Value / Points to   |
+|-------|-------------|---------------------|
+| CNAME | `rushmore`  | `austnap.github.io` |
+
+If you use Cloudflare, set the record to **DNS only** (grey cloud).
+
+### 2. Turn on the custom domain in GitHub
+
+The `CNAME` file in this repo already names the domain. In the repo, open **Settings > Pages**. The custom domain should show `rushmore.austin-napierski.com`. Once the DNS check passes (minutes to a few hours), tick **Enforce HTTPS**.
+
+### 3. Turn on Google sign-in in Firebase
+
+1. In the Firebase console, open **Security > Authentication** (or **Build > Authentication**) and click **Get started**.
+2. On the **Sign-in method** tab, choose **Google**, switch it on, pick your support email and click **Save**.
+3. On the **Settings** tab, open **Authorized domains** and add `rushmore.austin-napierski.com`. Add `austnap.github.io` too so the old address still works.
+
+### 4. Publish the new database rules
+
+In **Firestore > Rules**, replace everything with the contents of `firestore.rules` and click **Publish**.
+
+### 5. Claim admin
+
+Open the site, sign in, choose your name, then go to your profile and tap **Claim admin**. Do this before anyone else. It can only be claimed once. The admin can delete any game or past result.
 
 ## Files
 
-- `index.html` is the page
-- `app.js` runs the draft
-- `config.js` holds your Firebase settings and host passcode (you edit this)
-- `past-rounds.js` holds your 11 past rounds
-- `firestore.rules` holds the database rules (you paste these into Firebase)
+- `index.html`: page layout and styles
+- `app.js`: sign-in, lobbies, drafting, voting, results, leaderboard
+- `logic.js`: snake order, vote scoring and stats (no Firebase)
+- `past-rounds.js`: the original 11 rounds
+- `firestore.rules`: who can read and write what
+- `config.js`: Firebase project settings (safe to publish)
+- `CNAME`: the custom domain for GitHub Pages
+- `test/logic.test.mjs`: run `node test/logic.test.mjs` to check the game logic
 
-## 1. Make the Firebase database (about 5 minutes)
+## What the rules allow
 
-1. Go to https://console.firebase.google.com and sign in with a Google account.
-2. Click **Create a project**. Name it something like `rushmore-draft`. You can turn off Google Analytics.
-3. In the left menu, open **Build > Firestore Database** and click **Create database**. Pick a location near you (like `us-central`) and start in **production mode**.
-4. Open the **Rules** tab, delete what's there, paste in everything from `firestore.rules`, then click **Publish**.
-5. Click the gear icon > **Project settings**. Under **Your apps**, click the web icon `</>`. Name it anything and click **Register app**. Skip Firebase Hosting.
-6. Firebase shows a `firebaseConfig = { ... }` block. Copy those values into `config.js`.
-7. In `config.js`, change `HOST_CODE` to your own passcode.
-
-## 2. Put it on GitHub Pages
-
-1. Go to https://github.com/new. Name the repo `rushmore-draft`, set it to **Public** and click **Create repository**.
-2. Click **uploading an existing file**. Drag in all 5 files plus this README, then click **Commit changes**.
-3. Open the repo's **Settings > Pages**. Under **Branch**, pick `main` and `/ (root)`, then click **Save**.
-4. Wait a minute or two. Your link will be `https://YOUR-USERNAME.github.io/rushmore-draft/`.
-
-## 3. First run
-
-1. Open your link. At the bottom of the home screen, open **I'm the host** and enter your passcode.
-2. Open **Host tools** and tap **Load the 11 past rounds**. (The button only shows while past drafts are empty.)
-3. Tap **Start a draft**, then text the link to your friends.
-
-## How a draft works
-
-- You enter the topic and names. The order gets shuffled and runs snake style for 4 rounds.
-- Each friend picks their name from **I'm drafting as**. Their phone remembers it.
-- Only the person on the clock gets a text box. Duplicate picks get blocked.
-- When the last pick locks in, the draft saves to **See past drafts** automatically.
-
-## Good to know
-
-- There are no logins, so anyone with the link could pick as someone else or delete a past draft through the database. That's fine for friends. Don't post the link publicly.
-- Firebase's free tier covers far more than a friend group will use.
-- To change anything later, edit the file on GitHub (pencil icon) and commit. The site updates in a minute or two.
+- Anyone can view games, results, profiles and the leaderboard.
+- Signed-in people can host games, join lobbies and edit only their own profile.
+- A drafter can only add one pick, for themselves, on their own turn.
+- Ballots are hidden until the host reveals results. You can only cast your own.
+- The host runs their own game. The admin can manage everything.

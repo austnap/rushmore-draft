@@ -1,4 +1,6 @@
 // Firebase web app settings for the "Mount Rushmore" project.
+// These are safe to publish: Firebase web settings identify the project, and
+// firestore.rules decides who can read and write.
 export const firebaseConfig = {
   apiKey: "AIzaSyA2OMGFQAlAZ3fYfSP8ADLWNvFu0w556bA",
   authDomain: "mount-rushmore-668d4.firebaseapp.com",
@@ -8,7 +10,3 @@ export const firebaseConfig = {
   appId: "1:696434030653:web:5322c5daa2e5bceafa5254",
   measurementId: "G-DVPDZ43JXW"
 };
-
-// Host passcode. Whoever types it can start drafts, undo picks and delete past drafts.
-// Change it to whatever you like. It sits in the page code, so it's a speed bump, not a lock.
-export const HOST_CODE = "rushmore";

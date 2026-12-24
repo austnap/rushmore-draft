@@ -1,19 +1,74 @@
 rules_version = '2';
 service cloud.firestore {
-  match /databases/{database}/documents {
-    // The live draft: one document, draft/state.
-    match /draft/state {
-      allow read: if true;
-      allow write: if request.resource.data.keys().hasAll(['status']);
+  match /databases/{db}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(db)/documents/meta/admin)
+        && get(/databases/$(db)/documents/meta/admin).data.uid == request.auth.uid;
     }
-    // Past drafts: anyone can read, small documents only.
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function game(id) { return get(/databases/$(db)/documents/games/$(id)).data; }
+
+    // Who runs the site. Can be claimed once, by the first person to try.
+    match /meta/admin {
+      allow read: if true;
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+    }
+
+    // Public profiles: a name and a photo. You can only edit your own.
+    match /users/{uid} {
+      allow read: if true;
+      allow write: if signedIn() && request.auth.uid == uid
+                   && request.resource.data.name is string
+                   && request.resource.data.name.size() > 0
+                   && request.resource.data.name.size() <= 30;
+    }
+
+    // Finished games. The game's host writes it when they reveal results.
     match /history/{id} {
       allow read: if true;
-      allow create, update: if request.resource.data.keys().hasAll(['topic', 'teams'])
-                            && request.resource.data.teams.size() <= 16;
-      allow delete: if true;
+      allow create, update: if isAdmin()
+        || (signedIn() && exists(/databases/$(db)/documents/games/$(id)) && game(id).host == request.auth.uid);
+      allow delete: if isAdmin();
     }
-    // Everything else is closed.
+
+    match /games/{id} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.host == request.auth.uid
+        && request.resource.data.status == 'lobby';
+      allow delete: if signedIn() && (resource.data.host == request.auth.uid || isAdmin());
+      allow update: if signedIn() && (
+        // The host (and the admin) run the game.
+        resource.data.host == request.auth.uid || isAdmin()
+        // Anyone signed in can join or leave a lobby.
+        || (resource.data.status == 'lobby' && changed().hasOnly(['players']))
+        // A drafter can add exactly one pick, only on their own turn, only for themselves.
+        || (resource.data.status == 'drafting'
+            && resource.data.turnUid == request.auth.uid
+            && changed().hasOnly(['picks', 'turnUid', 'turnAt', 'status'])
+            && request.resource.data.picks.size() == resource.data.picks.size() + 1
+            && request.resource.data.picks[resource.data.picks.size()].uid == request.auth.uid)
+        // A drafter can mark their own ballot as cast.
+        || (resource.data.status == 'voting'
+            && changed().hasOnly(['voted'])
+            && request.auth.uid in resource.data.order
+            && request.auth.uid in request.resource.data.voted)
+      );
+
+      // Ballots stay secret until the host reveals results.
+      match /votes/{uid} {
+        allow read: if game(id).status == 'results'
+          || (signedIn() && (request.auth.uid == uid || game(id).host == request.auth.uid || isAdmin()));
+        allow write: if signedIn() && request.auth.uid == uid
+          && game(id).status == 'voting'
+          && request.auth.uid in game(id).order;
+      }
+    }
+
+    // Everything else, including the old single-draft document, is closed.
     match /{document=**} {
       allow read, write: if false;
     }
