@@ -46,3 +46,24 @@ console.log('leaderboard:', s.map(x => `${x.name} ${x.wins}W avg ${x.avg.toFixed
 assert.equal(ord(1), '1st'); assert.equal(ord(2), '2nd'); assert.equal(ord(3), '3rd'); assert.equal(ord(11), '11th'); assert.equal(ord(22), '22nd');
 assert.ok(freshTopic(['Cereals'], () => 0) !== 'Cereals');
 console.log('all logic tests pass');
+
+// Reading Claude's ranking
+import { parseRanking, rankingPrompt } from '../logic.js';
+const T = ['Justin', 'Andrew', 'Nathan', 'Austin', 'Braxton'].map(n => ({ id: n.toLowerCase(), name: n }));
+const claude = `Great drafts all around. Austin made a bold call with Muhammad.
+
+**Final ranking**
+1. **Justin** – the strongest overall
+2. Andrew: deep and balanced
+3rd place: Nathan
+#4 - Austin
+5. Braxton, who reached a bit (sorry Andrew fans)`;
+assert.deepEqual(parseRanking(claude, T).order, ['justin', 'andrew', 'nathan', 'austin', 'braxton']);
+// Headings and medals with no numbers fall back to order of first mention
+const r3 = parseRanking('Winner: Nathan\nRunner-up: Justin\nThen Austin', T);
+assert.deepEqual(r3.order, ['nathan', 'justin', 'austin']);
+assert.deepEqual(r3.missing, ['andrew', 'braxton']);
+// A name inside another word does not count
+assert.deepEqual(parseRanking('1. Austinite fans\n1. Andrew', T).order, ['andrew']);
+assert.ok(rankingPrompt('Cereals', [{ name: 'A', picks: ['x', 'y'] }]).includes('A: x, y'));
+console.log('ranking parser tests pass');
