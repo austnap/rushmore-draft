@@ -145,6 +145,79 @@ details.tools summary{cursor:pointer;font-weight:700;min-height:44px;display:fle
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--pine);color:#fff;padding:12px 18px;border-radius:12px;font-weight:700;z-index:30;max-width:90vw;box-shadow:0 6px 20px rgba(0,0,0,.25)}
 footer{text-align:center;color:var(--mute);font-size:14px;padding:0 16px 30px}
 @media(max-width:600px){.clock .row>*{flex:1 1 100%}table{font-size:14px}th,td{padding:8px}.hide-sm{display:none}}
+
+/* Wider game page so every board fits */
+body.wide .wrap{max-width:1480px}
+.mon li.new .t,.tv-col li.new .t{animation:carve .9s ease-out}
+@keyframes carve{0%{opacity:0;transform:translateY(6px) scale(.96);color:var(--hot)}60%{opacity:1;color:var(--hot)}100%{transform:none}}
+/* Floating pick bar on phones once the pick box scrolls away */
+.pickbar{position:fixed;left:0;right:0;bottom:0;z-index:25;display:none;gap:8px;align-items:center;flex-wrap:wrap;background:var(--hot);color:#fff;padding:10px max(4vw,12px);box-shadow:0 -6px 18px rgba(0,0,0,.25)}
+.pickbar .pb-lbl{font:14px Bungee,sans-serif;flex:0 0 100%}
+.pickbar input{flex:1;min-width:0}
+body.clock-off .pickbar{display:flex}
+body.clock-off>footer{padding-bottom:120px}
+/* TV screen: one fixed, no-scroll layout sized to the display */
+body.tv{overflow:hidden}
+body.tv .top,body.tv #hero,body.tv>footer{display:none}
+body.tv .wrap{max-width:none;height:100vh;height:100dvh;padding:2.2vh 2vw;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:2vh}
+.tv-msg{margin:auto;font:clamp(20px,2.4vw,44px) Bungee,sans-serif}
+.tv-corner{position:fixed;top:10px;right:12px;z-index:5;display:flex;gap:8px;opacity:.18;transition:opacity .2s}
+.tv-corner:hover,.tv-corner:focus-within{opacity:1}
+.tv-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2vw;align-items:stretch}
+.tv-title{display:grid;align-content:center;gap:.4vh}
+.tv-title span{font-size:clamp(14px,1.5vw,30px);font-weight:700;color:var(--mute)}
+.tv-title h1{font-size:clamp(28px,4.2vw,88px);line-height:1}
+.tv-clock{display:grid;align-content:center;gap:.4vh;min-width:30vw;background:var(--sun);color:var(--sunInk);border-radius:2vh;padding:1.6vh 2vw;box-shadow:0 .7vh 0 var(--sunEdge);font-size:clamp(14px,1.4vw,28px);font-weight:700}
+.tv-clock.gold{background:linear-gradient(#ffe38a,var(--sun))}
+.tv-clock .lbl{font-size:clamp(12px,1.15vw,24px)}
+.tv-clock b{font:clamp(24px,3.4vw,72px)/1.02 Bungee,sans-serif;overflow-wrap:anywhere}
+.tv-clock .timer{font-size:clamp(18px,2.4vw,52px)}
+.tv-board{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));grid-template-rows:repeat(var(--trows),minmax(0,1fr));gap:1.2vw;min-height:0}
+.tv-col{display:grid;grid-template-rows:auto minmax(0,1fr);min-height:0;background:var(--card);border:3px solid var(--line);border-radius:1.6vh;overflow:hidden}
+.tv-col.on{border-color:var(--hot);box-shadow:0 0 0 .4vh var(--hot)}
+.tv-col.gold{border-color:var(--sunEdge);box-shadow:0 0 0 .4vh var(--sun)}
+.tv-col header{display:flex;align-items:center;gap:.7vw;padding:1vh 1vw;background:linear-gradient(var(--rockHi),var(--rock));color:#13262b}
+.tv-col header .seed{width:clamp(24px,2.2vw,44px);height:clamp(24px,2.2vw,44px);font-size:clamp(12px,1.1vw,22px)}
+.tv-col header b{font:clamp(16px,calc(12vw / var(--cols) / 1.5),48px)/1.05 Bungee,sans-serif;overflow-wrap:anywhere;min-width:0}
+.tv-col header .place{font-size:clamp(12px,1.1vw,22px)}
+.tv-col ol{list-style:none;margin:0;padding:.4vh 1vw;display:grid;grid-template-rows:repeat(var(--slots),minmax(0,1fr));min-height:0;font-size:clamp(14px,min(calc(10vw / var(--cols)),calc(22vh / var(--trows) / var(--slots))),56px)}
+.tv-col li{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:.7vw;border-bottom:2px dashed var(--line);min-height:0;overflow:hidden}
+.tv-col li:last-child{border-bottom:0}
+.tv-col li .pk{font-size:.42em;color:var(--mute);font-weight:700;min-width:1.6em}
+.tv-col li .t{font-weight:700;line-height:1.08;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tv-col li.cur{background:color-mix(in srgb,var(--sun) 40%,transparent);margin:0 -1vw;padding:0 1vw;animation:glow 1.6s ease-in-out infinite}
+.tv-col li.cur .t{font-weight:400;font-style:italic;color:var(--mute)}
+@keyframes glow{50%{background:color-mix(in srgb,var(--sun) 15%,transparent)}}
+.tv-foot{display:flex;align-items:center;justify-content:space-between;gap:2vw;font-size:clamp(14px,1.5vw,32px);min-height:0}
+.tv-foot b{color:var(--hot)}
+.tv-votes{display:flex;flex-wrap:wrap;gap:.8vw}
+.vchip{padding:.5vh 1vw;border-radius:999px;border:2px solid var(--line);font-weight:700;font-size:.85em;white-space:nowrap}
+.vchip.done{background:var(--sun);color:var(--sunInk);border-color:var(--sun)}
+.qr{background:#fff;border-radius:1vh;padding:.6vh;line-height:0}
+.qr svg{width:100%;height:100%;display:block}
+.tv-follow{display:flex;align-items:center;gap:.8vw;flex:none;font-size:.7em;font-weight:700;color:var(--mute)}
+.tv-follow .qr{width:clamp(56px,7vh,110px);height:clamp(56px,7vh,110px)}
+.tv-lobby,.tv-idle{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4vw;align-items:center;min-height:0}
+.tv-lobby .qr,.tv-idle .qr{width:min(38vh,32vw);height:min(38vh,32vw)}
+.tv-idle{grid-row:1 / -1;align-self:center;justify-self:center;max-width:1400px;font-size:clamp(16px,1.8vw,34px)}
+.tv-idle h1{font-size:clamp(28px,4vw,80px)}
+.tv-lobby .lbl,.tv-idle .lbl{font-size:clamp(14px,1.4vw,28px)}
+.tv-url{margin:0;font:clamp(22px,3vw,64px) Bungee,sans-serif;color:var(--hot);overflow-wrap:anywhere}
+.tv-players{display:flex;flex-wrap:wrap;gap:1.2vw}
+.tv-player{display:flex;align-items:center;gap:.8vw;padding:1vh 1.4vw;border-radius:999px;background:var(--card);border:3px solid var(--line);font:clamp(18px,2vw,40px) Bungee,sans-serif}
+.tv-player .av{width:1.6em;height:1.6em;font-size:.6em}
+@media (orientation:portrait){
+  body.tv{overflow:auto}
+  body.tv .wrap{height:auto;min-height:100dvh}
+  .tv-head{grid-template-columns:1fr}
+  .tv-board{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:none}
+  .tv-col ol{font-size:clamp(14px,4vw,30px);grid-template-rows:none}
+  .tv-col li{padding:.8vh 0}
+  .tv-col header b{font-size:clamp(16px,4.4vw,32px)}
+  .tv-lobby{grid-template-columns:1fr}
+  .tv-foot{flex-wrap:wrap}
+}
+@media (prefers-reduced-motion:reduce){.tv-col li.cur,.mon li.new .t,.tv-col li.new .t{animation:none}}
 </style>
 </head>
 <body>

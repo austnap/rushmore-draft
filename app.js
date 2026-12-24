@@ -19,7 +19,7 @@ const ACTIVE = ['lobby', 'drafting', 'voting'];
 const S = {
   user: null, authReady: false, profile: null, users: [], adminUid: undefined,
   games: [], gamesReady: false, history: [], histReady: false,
-  route: { view: 'home', id: '' }, game: null, gameReady: false, myVote: null, ballots: null,
+  route: { view: 'home', id: '' }, watching: null, tvFollow: '', qr: null, qrLoading: '', game: null, gameReady: false, myVote: null, ballots: null,
   msg: '', err: false, busy: false, draftText: '', ranking: [], confirm: '', prevTurn: null
 };
 let unsubGame = null, unsubProfile = null, confirmTimer = null;
@@ -64,8 +64,9 @@ const fail = m => { const e = new Error(m); e.userMsg = m; throw e; };
 /* ---------- routing ---------- */
 function parseRoute() {
   const h = decodeURIComponent(location.hash.replace(/^#/, ''));
-  const m = h.match(/^(game|past|player)-(.+)$/);
+  const m = h.match(/^(game|past|player|tv)-(.+)$/);
   if (m) return { view: m[1], id: m[2] };
+  if (h === 'tv') return { view: 'tv', id: '' };
   if (['leaders', 'past', 'new', 'profile'].includes(h)) return { view: h, id: '' };
   return { view: 'home', id: '' };
 }
@@ -74,7 +75,9 @@ function onRoute() {
   const changed = r.view !== S.route.view || r.id !== S.route.id;
   S.route = r;
   if (changed) { say(''); S.confirm = ''; S.ranking = []; S.draftText = ''; }
-  watchGame(r.view === 'game' ? r.id : '');
+  if (r.view === 'tv' && !r.id) syncTv(); else watchGame(r.view === 'game' || r.view === 'tv' ? r.id : '');
+  setWake(r.view === 'tv');
+  if (changed) app.innerHTML = '';
   render();
   if (changed) window.scrollTo(0, 0);
 }
@@ -86,15 +89,16 @@ onSnapshot(doc(fs, 'meta', 'admin'), s => { S.adminUid = s.exists() ? s.data().u
 onSnapshot(collection(fs, 'users'), s => { S.users = s.docs.map(d => ({ uid: d.id, ...d.data() })); render(); }, () => {});
 onSnapshot(query(collection(fs, 'games'), where('status', 'in', ACTIVE)), s => {
   S.games = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.created || 0) - (a.created || 0));
-  S.gamesReady = true; render();
+  S.gamesReady = true; syncTv(); render();
 }, e => { console.error(e); S.gamesReady = true; say('Can\'t reach the games. Check the Firestore rules.', true); render(); });
 onSnapshot(collection(fs, 'history'), s => {
   S.history = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
-  S.histReady = true; render();
+  S.histReady = true; syncTv(); render();
 }, e => { console.error(e); S.histReady = true; render(); });
 
 function watchGame(id) {
-  if (S.game && S.game.id === id) return;
+  if (S.watching === id) return;
+  S.watching = id;
   if (unsubGame) { unsubGame(); unsubGame = null; }
   S.game = null; S.gameReady = false; S.myVote = null; S.ballots = null; S.prevTurn = null;
   if (!id) return;
@@ -125,6 +129,51 @@ async function loadBallots(id) {
   try { const s = await getDocs(collection(fs, 'games', id, 'votes')); S.ballots = s.docs.map(d => ({ uid: d.id, ...d.data() })); }
   catch (e) { S.ballots = []; }
   render();
+}
+
+/* ---------- TV screen helpers ---------- */
+function liveFirst(games) {
+  const rank = { drafting: 0, voting: 1, lobby: 2 };
+  return [...games].sort((a, b) => (rank[a.status] - rank[b.status]) || (b.created || 0) - (a.created || 0))[0];
+}
+// On #tv with no game id, show the most active live game and stay on it after results.
+function syncTv() {
+  if (S.route.view !== 'tv' || S.route.id) return;
+  const live = liveFirst(S.games);
+  // No live game: keep the last one shown, or the most recent result from the last 12 hours.
+  const recent = S.history.find(h => h.gameId && Date.now() - (Number(h.createdAt) || 0) < 12 * 3600e3);
+  const target = live ? live.id : S.tvFollow || (recent ? recent.gameId : '');
+  if (target) S.tvFollow = target;
+  watchGame(target || '');
+}
+let wake = null;
+async function setWake(on) {
+  try {
+    if (on && !wake && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+    if (!on && wake) { const w = wake; wake = null; await w.release(); }
+  } catch (e) { wake = null; }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.route.view === 'tv') setWake(true); });
+let qrLib = null;
+function loadQrLib() {
+  if (!qrLib) qrLib = new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';
+    sc.onload = () => window.qrcode ? res(window.qrcode) : rej(new Error('no qrcode'));
+    sc.onerror = rej;
+    document.head.appendChild(sc);
+  });
+  return qrLib;
+}
+async function ensureQr(url) {
+  if ((S.qr && S.qr.url === url) || S.qrLoading === url) return;
+  S.qrLoading = url;
+  try {
+    const q = (await loadQrLib())(0, 'M');
+    q.addData(url); q.make();
+    S.qr = { url, svg: q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }) };
+    render();
+  } catch (e) { console.warn('QR code unavailable', e); }
 }
 
 /* ---------- auth ---------- */
@@ -168,7 +217,7 @@ function teamCards(g, opts = {}) {
     const res = placeOf(uid);
     const lis = slotsFor(g.order, uid, g.rounds).map(i => {
       const pk = g.picks[i];
-      return `<li class="${pk ? '' : 'empty'} ${i === n && !done ? 'cur' : ''}"><span class="pk">Pick ${i + 1}</span><span class="t">${pk ? esc(pk.t) : (i === n ? 'On the clock' : 'Uncarved')}</span></li>`;
+      return `<li class="${pk ? '' : 'empty'} ${i === n && !done ? 'cur' : ''} ${pk && i === n - 1 && !done ? 'new' : ''}"><span class="pk">Pick ${i + 1}</span><span class="t">${pk ? esc(pk.t) : (i === n ? 'On the clock' : 'Uncarved')}</span></li>`;
     }).join('');
     const cls = res && res.place === 1 ? 'gold' : (!done && uid === g.turnUid ? 'on' : '');
     return `<article class="mon ${cls}"><header><span class="seed">${seed}</span><b>${esc(pName(g, uid))}</b>${res ? `<span class="place">${ord(res.place)}</span>` : ''}</header><ol>${lis}</ol>
@@ -214,6 +263,7 @@ function homeView() {
       <section class="stack">
         <div class="row between"><h2 class="sec" style="margin:0">Live now</h2>${S.user ? '<a class="btn sun" href="#new">Host a game</a>' : ''}</div>
         ${liveList}
+        ${live.length ? `<p class="hint">Showing this on a TV? Open <a href="#tv"><b>${esc(location.host)}/#tv</b></a> on the TV's device. It follows the live game, no sign-in needed.</p>` : ''}
         ${S.user ? msgLine() : ''}
         <h2 class="sec" style="margin-bottom:0">Latest results</h2>
         ${recent.length ? `<div class="list">${recent.map(pastItem).join('')}</div>` : '<p class="hint">No finished games yet.</p>'}
@@ -264,7 +314,7 @@ function gameView() {
     const h = S.history.find(x => x.gameId === S.route.id || x.id === S.route.id);
     return h ? pastDetail(h) : `<div class="card stack"><h2 class="bungee" style="font-size:26px">Game not found</h2><p style="margin:0">It may have been cancelled.</p><a class="btn" href="#home">Back to games</a></div>`;
   }
-  const head = `<div class="stack" style="gap:6px;margin-bottom:18px"><a class="btn ghost sm" href="#home" style="justify-self:start">← All games</a>
+  const head = `<div class="stack" style="gap:6px;margin-bottom:18px"><div class="row between"><a class="btn ghost sm" href="#home">← All games</a><a class="btn ghost sm" href="#tv-${esc(g.id)}">Show on TV</a></div>
     <h2 class="bungee" style="font-size:clamp(26px,5vw,42px)">The Mount Rushmore of ${esc(g.topic)}</h2>
     <p class="hint">Hosted by ${esc(g.hostName || pName(g, g.host))} · ${g.rounds} picks each · ${g.clock ? `${g.clock / 60} min pick clock` : 'no pick clock'}</p></div>`;
   const body = g.status === 'lobby' ? lobbyView(g) : g.status === 'drafting' ? draftView(g) : g.status === 'voting' ? votingView(g) : resultsView(g);
@@ -305,7 +355,9 @@ function draftView(g) {
   const last = g.picks[n - 1];
   const strip = Array.from({ length: total }, (_, i) => `<span class="chip ${i < n ? 'done' : i === n ? 'now' : ''}">${i + 1}. ${esc(pName(g, whoAt(g.order, i)))}</span>`).join('');
   const next = n + 1 < total ? pName(g, whoAt(g.order, n + 1)) : null;
-  return `<section class="clock ${mine ? 'mine' : ''} on-sun flash">
+  const bar = mine || canPickFor ? `<form class="pickbar" id="pick2"><span class="pb-lbl">${mine ? 'Your pick' : `Pick for ${esc(pName(g, cur))}`}</span>
+      <input id="ans2" class="grow" maxlength="60" placeholder="Type your pick" value="${esc(S.draftText)}" autocomplete="off" enterkeyhint="done"><button type="submit" class="sun" ${S.busy ? 'disabled' : ''}>Lock</button></form>` : '';
+  return `${bar}<section class="clock ${mine ? 'mine' : ''} on-sun" id="clockCard">
       <div class="row between"><span class="lbl">Round ${round} of ${g.rounds} · Pick ${n + 1} of ${total}</span>${g.clock ? '<span class="timer" id="timer"></span>' : ''}</div>
       <h2>${mine ? 'You\'re on the clock' : `${esc(pName(g, cur))} is on the clock`}</h2>
       ${last ? `<p style="margin:0">Last pick: <b>${esc(pName(g, last.uid))}</b> took <b>${esc(last.t)}</b>${next ? ` · Up next: <b>${esc(next)}</b>` : ''}</p>` : next ? `<p style="margin:0">Up next: <b>${esc(next)}</b></p>` : ''}
@@ -482,9 +534,92 @@ function profileView() {
       ${missingSeed ? '<button class="ghost" data-act="seed">Load the 11 original rounds</button>' : '<p class="hint">All 11 original rounds are in the archive.</p>'}</div>` : ''}`;
 }
 
+/* ---------- TV screen ---------- */
+function tvBoard(g, ids) {
+  const n = g.picks.length, total = g.order.length * g.rounds, done = n >= total;
+  const cnt = ids.length, cols = cnt <= 6 ? cnt : Math.ceil(cnt / 2), trows = cnt <= 6 ? 1 : 2;
+  return `<div class="tv-board" style="--cols:${cols};--trows:${trows};--slots:${g.rounds}">${ids.map(uid => {
+    const res = (g.results || []).find(r => r.uid === uid);
+    const lis = slotsFor(g.order, uid, g.rounds).map(i => {
+      const pk = g.picks[i];
+      const cls = [pk ? '' : 'empty', i === n && !done ? 'cur' : '', pk && i === n - 1 && !done ? 'new' : ''].join(' ').trim();
+      return `<li class="${cls}"><span class="pk">${i + 1}</span><span class="t">${pk ? esc(pk.t) : (i === n && !done ? 'On the clock' : '')}</span></li>`;
+    }).join('');
+    const cls = [!done && uid === g.turnUid ? 'on' : '', res && res.place === 1 ? 'gold' : ''].join(' ').trim();
+    return `<section class="tv-col ${cls}"><header><span class="seed">${g.order.indexOf(uid) + 1}</span><b>${esc(pName(g, uid))}</b>${res ? `<span class="place">${ord(res.place)}</span>` : ''}</header><ol>${lis}</ol></section>`;
+  }).join('')}</div>`;
+}
+
+function tvView() {
+  const following = !S.route.id;
+  const g = S.game;
+  const site = location.origin + location.pathname;
+  const join = g ? site + '#game-' + g.id : site;
+  ensureQr(join);
+  const qr = S.qr && S.qr.url === join ? `<div class="qr">${S.qr.svg}</div>` : '';
+  const corner = `<div class="tv-corner"><a class="btn ghost sm" href="${g ? '#game-' + esc(g.id) : '#home'}">Exit TV</a>${document.fullscreenEnabled ? '<button class="ghost sm" data-act="fullscreen">Full screen</button>' : ''}</div>`;
+  if (!g) {
+    if (!following && !S.gameReady) return '<p class="tv-msg">Loading the game…</p>';
+    if (following && !S.gamesReady) return '<p class="tv-msg">Looking for a live game…</p>';
+    return `${corner}<div class="tv-idle">${qr}<div class="stack"><span class="lbl">Mount Rushmore Games</span><h1>${following ? 'No game running yet' : 'Game not found'}</h1>
+      <p>Host one from your phone at <b>${esc(location.host)}</b>. ${following ? 'It shows up here on its own.' : ''}</p></div></div>`;
+  }
+  const title = `<div class="tv-title"><span>The Mount Rushmore of</span><h1>${esc(g.topic)}</h1></div>`;
+  const total = g.order.length * g.rounds, n = (g.picks || []).length;
+  let box, board, foot;
+  if (g.status === 'lobby') {
+    box = `<div class="tv-clock"><span class="lbl">Lobby open</span><b>${g.players.length} drafter${g.players.length === 1 ? '' : 's'}</b><span>Waiting for the host to start</span></div>`;
+    board = `<div class="tv-lobby">${qr}<div class="stack"><span class="lbl">Scan to join, or open</span><p class="tv-url">${esc(location.host)}</p>
+      <div class="tv-players">${g.players.map(p => `<span class="tv-player">${avatar(p)}${esc(p.name)}</span>`).join('')}</div></div></div>`;
+    foot = `<span>Hosted by <b>${esc(g.hostName || pName(g, g.host))}</b> · ${g.rounds} picks each${g.clock ? ` · ${g.clock / 60} min pick clock` : ''}</span>`;
+  } else if (g.status === 'drafting') {
+    const cur = g.turnUid, last = g.picks[n - 1];
+    const upNext = [1, 2, 3].filter(k => n + k < total).map(k => esc(pName(g, whoAt(g.order, n + k))));
+    box = `<div class="tv-clock"><span class="lbl">Round ${Math.floor(n / g.order.length) + 1} of ${g.rounds} · Pick ${n + 1} of ${total}</span>
+      <b>${esc(pName(g, cur))}</b><span class="row between"><span>is on the clock</span>${g.clock ? '<span class="timer" id="timer"></span>' : ''}</span></div>`;
+    board = tvBoard(g, g.order);
+    foot = `<span>${last ? `Last pick: <b>${esc(pName(g, last.uid))}</b> took <b>${esc(last.t)}</b>` : 'First pick coming up'}</span>
+      <span>${upNext.length ? `Up next: <b>${upNext.join('</b>, <b>')}</b>` : 'Final pick of the draft'}</span>`;
+  } else if (g.status === 'voting') {
+    const voters = g.players.filter(p => !p.guest), voted = new Set(g.voted || []);
+    box = `<div class="tv-clock"><span class="lbl">Draft complete</span><b>Ranking time</b><span>${voted.size} of ${voters.length} ballots in</span></div>`;
+    board = tvBoard(g, g.order);
+    foot = `<span class="tv-votes">${voters.map(p => `<span class="vchip ${voted.has(p.uid) ? 'done' : ''}">${esc(p.name)} · ${voted.has(p.uid) ? 'voted' : 'ranking'}</span>`).join('')}</span>`;
+  } else {
+    const res = g.results || [];
+    box = `<div class="tv-clock gold"><span class="lbl">Final results</span><b>${esc(res[0]?.name || '')}</b><span>carves the mountain</span></div>`;
+    board = tvBoard(g, res.length ? res.map(r => r.uid) : g.order);
+    foot = `<span class="tv-votes">${res.map(r => `<span class="vchip ${r.place === 1 ? 'done' : ''}">${ord(r.place)} ${esc(r.name)} · ${r.points} pts</span>`).join('')}</span>`;
+  }
+  const qrFoot = g.status !== 'lobby' && qr ? `<span class="tv-follow">${qr}<span>Follow along</span></span>` : '';
+  return `${corner}<header class="tv-head">${title}${box}</header>${board}<footer class="tv-foot">${foot}${qrFoot}</footer>`;
+}
+
 /* ---------- render ---------- */
+/* Update the page in place so scroll position, focus and typing survive live updates. */
+function morph(from, to) {
+  if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName) { from.replaceWith(to.cloneNode(true)); return; }
+  if (from.nodeType === 3 || from.nodeType === 8) { if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue; return; }
+  if (from.nodeType !== 1) return;
+  for (const at of [...from.attributes]) if (!to.hasAttribute(at.name) && !(at.name === 'open' && from.nodeName === 'DETAILS')) from.removeAttribute(at.name);
+  for (const at of [...to.attributes]) if (from.getAttribute(at.name) !== at.value) from.setAttribute(at.name, at.value);
+  morphChildren(from, to);
+}
+function morphChildren(from, to) {
+  const a = [...from.childNodes], b = [...to.childNodes];
+  b.forEach((node, i) => { if (a[i]) morph(a[i], node); else from.appendChild(node.cloneNode(true)); });
+  for (let i = b.length; i < a.length; i++) a[i].remove();
+}
+function patch(root, html) {
+  const t = document.createElement('template');
+  t.innerHTML = html;
+  morphChildren(root, t.content);
+}
+
 function render() {
   const v = S.route.view;
+  document.body.classList.toggle('tv', v === 'tv');
+  document.body.classList.toggle('wide', v === 'game');
   const hero = $('hero');
   hero.classList.toggle('mini', v !== 'home');
   hero.hidden = v === 'game' || v === 'profile' || v === 'new';
@@ -498,13 +633,9 @@ function render() {
   meEl.innerHTML = p ? avatar(p) : '<span class="btn sun sm" style="box-shadow:none">Sign in</span>';
   meEl.setAttribute('aria-label', p ? 'Your profile' : 'Sign in');
 
-  const focused = document.activeElement && document.activeElement.id;
-  const caret = focused && $(focused) && 'selectionStart' in $(focused) ? $(focused).selectionStart : null;
-  const keep = {};
-  ['tp', 'pname', 'gname'].forEach(id => { if ($(id)) keep[id] = $(id).value; });
-  app.innerHTML = v === 'game' ? gameView() : v === 'leaders' ? leadersView() : v === 'player' ? playerView() : v === 'past' ? pastView() : v === 'new' ? newView() : v === 'profile' ? profileView() : homeView();
-  Object.entries(keep).forEach(([id, val]) => { if ($(id) && val != null) $(id).value = val; });
-  if (focused && $(focused)) { const el = $(focused); el.focus(); if (caret != null && el.setSelectionRange) try { el.setSelectionRange(caret, caret); } catch (e) {} }
+  const html = v === 'tv' ? tvView() : v === 'game' ? gameView() : v === 'leaders' ? leadersView() : v === 'player' ? playerView() : v === 'past' ? pastView() : v === 'new' ? newView() : v === 'profile' ? profileView() : homeView();
+  patch(app, html);
+  clockCheck();
   tick();
 }
 
@@ -520,7 +651,19 @@ setInterval(tick, 1000);
 /* ---------- actions ---------- */
 const gref = () => doc(fs, 'games', S.game.id);
 
-app.addEventListener('input', e => { if (e.target.id === 'ans') S.draftText = e.target.value; });
+app.addEventListener('input', e => {
+  if (e.target.id === 'ans' || e.target.id === 'ans2') {
+    S.draftText = e.target.value;
+    const other = $(e.target.id === 'ans' ? 'ans2' : 'ans');
+    if (other) other.value = e.target.value;
+  }
+});
+// Show the floating pick bar only once the main pick box has scrolled off screen.
+function clockCheck() {
+  const c = $('clockCard');
+  document.body.classList.toggle('clock-off', !!c && !!$('pick2') && c.getBoundingClientRect().bottom < 0);
+}
+window.addEventListener('scroll', clockCheck, { passive: true });
 
 app.addEventListener('submit', async e => {
   e.preventDefault();
@@ -551,8 +694,8 @@ app.addEventListener('submit', async e => {
     }));
     if (!S.err && $('gname')) $('gname').value = '';
   }
-  if (id === 'pick') {
-    const t = $('ans').value.trim();
+  if (id === 'pick' || id === 'pick2') {
+    const t = (e.target.querySelector('input').value || '').trim();
     if (!t) { say('Type a pick first.', true); return render(); }
     await act(() => runTransaction(fs, async tx => {
       const s = await tx.get(gref()); const g = s.data();
@@ -566,7 +709,7 @@ app.addEventListener('submit', async e => {
       const done = picks.length >= total;
       tx.update(gref(), { picks, status: done ? 'voting' : 'drafting', turnUid: done ? null : whoAt(g.order, picks.length), turnAt: Date.now() });
     }));
-    if (!S.err) { S.draftText = ''; render(); }
+    if (!S.err) { S.draftText = ''; ['ans', 'ans2'].forEach(k => { if ($(k)) $(k).value = ''; }); render(); }
   }
   if (id === 'profile') {
     const name = $('pname').value.trim().slice(0, 30);
@@ -583,6 +726,7 @@ app.addEventListener('click', async e => {
   if (!b) return;
   const a = b.dataset.act;
   if (a === 'signin') return signIn();
+  if (a === 'fullscreen') { try { await document.documentElement.requestFullscreen(); } catch (err) {} return; }
   if (a === 'signout') { await signOut(auth); return go('home'); }
   if (a === 'surprise') { $('tp').value = freshTopic(JSON.parse(b.dataset.played || '[]')); return; }
   if (a === 'usename') { $('pname').value = b.dataset.name; return; }
