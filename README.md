@@ -14,6 +14,16 @@ Friends sign in with Google, join a lobby, snake-draft their Mount Rushmore, the
 6. The host taps **Reveal**. Rankings are scored with Borda points: with 5 teams ranked, 1st gets 5 points and last gets 1. Ties go to whoever has more first-place votes.
 7. The results go into **Past games** and the **Leaderboard**, along with every ballot.
 
+## Letting Claude call the ranking
+
+After the draft, the host can skip the ballots:
+
+1. Tap **Copy the drafts for Claude** and paste it into a chat with Claude.
+2. Paste Claude's whole answer back into the box and tap **Read the ranking**.
+3. Fix the order with the arrows if needed, then tap **Make this the final ranking** twice.
+
+Claude's write-up is saved with the game and shows on its results and past-game pages. The admin can also add or replace Claude's verdict on any past game from that game's **Admin tools**, which updates its finishing order and the leaderboard.
+
 ## Showing it on a TV
 
 Your phone stays your controller: join, pick and run host tools there. Put the game on the TV from a second device (a laptop, iPad or Apple TV browser) by opening:

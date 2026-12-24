@@ -117,3 +117,38 @@ export function freshTopic(played, rand = Math.random) {
   const list = pool.length ? pool : TOPICS;
   return list[Math.floor(rand() * list.length)];
 }
+
+const nameRe = name => new RegExp('(^|[^a-z0-9])' + keyOf(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[^a-z0-9])');
+
+/**
+ * Read a ranking out of pasted text, such as Claude's answer.
+ * teams: [{ id, name }]. Returns team ids best first, plus any it couldn't place.
+ * Numbered lines ("1. Justin", "**2nd place: Andrew**", "#3 - Nathan") win;
+ * teams never on a numbered line fall back to the order they're first mentioned.
+ */
+export function parseRanking(text, teams) {
+  const placed = new Map();
+  const lines = String(text || '').split(/\r?\n/);
+  for (const raw of lines) {
+    const line = raw.toLowerCase();
+    const m = line.match(/^[\s>*_#\-–—]*(?:rank(?:ed)?\s*)?#?\s*(\d{1,2})(?:st|nd|rd|th)?(?:\s*place)?\s*[.):\-–—:\s]/);
+    if (!m) continue;
+    const hits = teams.filter(t => !placed.has(t.id) && nameRe(t.name).test(line))
+      .sort((a, b) => line.search(nameRe(a.name)) - line.search(nameRe(b.name)));
+    if (hits.length) placed.set(hits[0].id, Number(m[1]));
+  }
+  const order = [...placed.entries()].sort((a, b) => a[1] - b[1]).map(e => e[0]);
+  const low = String(text || '').toLowerCase();
+  const mentioned = teams.filter(t => !placed.has(t.id))
+    .map(t => ({ id: t.id, at: low.search(nameRe(t.name)) }))
+    .filter(x => x.at >= 0).sort((a, b) => a.at - b.at).map(x => x.id);
+  const found = order.concat(mentioned);
+  return { order: found, missing: teams.filter(t => !found.includes(t.id)).map(t => t.id) };
+}
+
+/** The text to paste into Claude so it can rank a game. teams: [{ name, picks }] */
+export function rankingPrompt(topic, teams) {
+  return `Rank these drafts for "The Mount Rushmore of ${topic}". Each drafter picked ${teams[0]?.picks.length || 4} for their Mount Rushmore.\n\n` +
+    teams.map(t => `${t.name}: ${t.picks.join(', ')}`).join('\n') +
+    `\n\nStart with the final ranking as a numbered list, one drafter per line, like "1. Name". Then explain your reasoning for each drafter's mountain.`;
+}

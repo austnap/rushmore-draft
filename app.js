@@ -3,7 +3,7 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRe
 import { getFirestore, doc, collection, query, where, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, runTransaction, writeBatch, arrayUnion } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { firebaseConfig } from './config.js';
 import { PAST_ROUNDS } from './past-rounds.js';
-import { whoAt, slotsFor, teamsFrom, tally, standings, keyOf, ord, freshTopic } from './logic.js';
+import { whoAt, slotsFor, teamsFrom, tally, standings, keyOf, ord, freshTopic, parseRanking, rankingPrompt } from './logic.js';
 
 /* ---------- setup ---------- */
 const fb = initializeApp(firebaseConfig);
@@ -20,7 +20,8 @@ const S = {
   user: null, authReady: false, profile: null, users: [], adminUid: undefined,
   games: [], gamesReady: false, history: [], histReady: false,
   route: { view: 'home', id: '' }, watching: null, tvFollow: '', qr: null, qrLoading: '', game: null, gameReady: false, myVote: null, ballots: null,
-  msg: '', err: false, busy: false, draftText: '', ranking: [], confirm: '', prevTurn: null
+  msg: '', err: false, busy: false, draftText: '', ranking: [], confirm: '', prevTurn: null,
+  verdictText: '', claudeRank: null, claudeMissing: []
 };
 let unsubGame = null, unsubProfile = null, confirmTimer = null;
 
@@ -74,7 +75,7 @@ function onRoute() {
   const r = parseRoute();
   const changed = r.view !== S.route.view || r.id !== S.route.id;
   S.route = r;
-  if (changed) { say(''); S.confirm = ''; S.ranking = []; S.draftText = ''; }
+  if (changed) { say(''); S.confirm = ''; S.ranking = []; S.draftText = ''; S.verdictText = ''; S.claudeRank = null; S.claudeMissing = []; }
   if (r.view === 'tv' && !r.id) syncTv(); else watchGame(r.view === 'game' || r.view === 'tv' ? r.id : '');
   setWake(r.view === 'tv');
   if (changed) app.innerHTML = '';
@@ -221,7 +222,7 @@ function teamCards(g, opts = {}) {
     }).join('');
     const cls = res && res.place === 1 ? 'gold' : (!done && uid === g.turnUid ? 'on' : '');
     return `<article class="mon ${cls}"><header><span class="seed">${seed}</span><b>${esc(pName(g, uid))}</b>${res ? `<span class="place">${ord(res.place)}</span>` : ''}</header><ol>${lis}</ol>
-      ${res ? `<div class="foot"><span>${res.points} pts</span><span>${res.firsts} first-place vote${res.firsts === 1 ? '' : 's'}</span></div>` : ''}</article>`;
+      ${res && res.points != null ? `<div class="foot"><span>${res.points} pts</span><span>${res.firsts} first-place vote${res.firsts === 1 ? '' : 's'}</span></div>` : ''}</article>`;
   }).join('')}</div>`;
 }
 
@@ -243,6 +244,51 @@ function statusBadge(g) {
   return '<span class="badge">Final</span>';
 }
 const avs = players => `<span class="avs">${(players || []).slice(0, 6).map(p => avatar(p)).join('')}</span>`;
+
+/* ---------- Claude's verdict ---------- */
+// Escaped first, then a little formatting: paragraphs, line breaks, **bold**, # headings.
+function fmtVerdict(text) {
+  return esc(text).split(/\n{2,}/).map(par => '<p>' + par
+    .replace(/^#{1,6}\s*(.+)$/gm, '<b>$1</b>')
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/\n/g, '<br>') + '</p>').join('');
+}
+const verdictCard = (text, open) => text ? `<details class="card verdict" ${open ? 'open' : ''}><summary><h3 class="bungee">Claude's verdict</h3></summary><div class="vtext">${fmtVerdict(text)}</div></details>` : '';
+
+// The game or past game the Claude panel is working on.
+function claudeCtx() {
+  if (S.route.view === 'game' && S.game) {
+    const g = S.game;
+    return { kind: 'game', topic: g.topic, teams: teamsFrom(g.order, g.picks, g.rounds).map(t => ({ id: t.id, name: pName(g, t.id), picks: t.picks })) };
+  }
+  const h = S.route.view === 'past' && S.history.find(x => x.id === S.route.id);
+  if (h) return { kind: 'past', id: h.id, topic: h.topic, teams: (h.teams || []).map(t => ({ id: keyOf(t.name), name: t.name, picks: t.picks || [] })) };
+  return null;
+}
+
+function claudePanel(title, intro) {
+  const ctx = claudeCtx();
+  if (!ctx) return '';
+  const nameOf = id => ctx.teams.find(t => t.id === id)?.name || id;
+  const prompt = rankingPrompt(ctx.topic, ctx.teams);
+  const order = S.claudeRank;
+  return `<section class="card stack" id="claudeCard">
+      <h3 class="bungee" style="font-size:22px">${esc(title)}</h3>
+      <p class="hint">${esc(intro)}</p>
+      <div class="row"><button type="button" class="ghost" data-act="copyprompt">1. Copy the drafts for Claude</button></div>
+      <details><summary class="hint" style="cursor:pointer;min-height:36px;display:flex;align-items:center">Show the text instead</summary><textarea readonly rows="6" style="margin-top:6px">${esc(prompt)}</textarea></details>
+      <label class="f">2. Paste Claude's answer<textarea id="verdict" rows="8" maxlength="20000" placeholder="Paste Claude's full ranking and write-up here">${esc(S.verdictText)}</textarea></label>
+      <div class="row"><button type="button" data-act="parse">3. Read the ranking</button></div>
+      ${order ? `<div class="stack" style="gap:8px">
+        <p style="margin:0"><b>Check the order.</b> Use the arrows to fix anything before you make it final.</p>
+        ${S.claudeMissing.length ? `<p class="msg err" style="margin:0">Couldn't find ${esc(S.claudeMissing.map(nameOf).join(', '))} in the answer, so they're at the bottom.</p>` : ''}
+        <ol class="order">${order.map((id, i) => `<li><span class="num">${i + 1}</span><b>${esc(nameOf(id))}</b>
+          <button type="button" class="ghost sm" data-act="mv" data-i="${i}" data-d="-1" ${i ? '' : 'disabled'} aria-label="Move ${esc(nameOf(id))} up">Up</button>
+          <button type="button" class="ghost sm" data-act="mv" data-i="${i}" data-d="1" ${i < order.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(nameOf(id))} down">Down</button></li>`).join('')}</ol>
+        <button type="button" class="sun big" data-act="finalize" ${S.busy ? 'disabled' : ''}>${S.confirm === 'finalize' ? 'Tap again to lock it in' : '4. Make this the final ranking'}</button></div>` : ''}
+      ${msgLine()}
+    </section>`;
+}
 
 /* ---------- views ---------- */
 function homeView() {
@@ -280,7 +326,7 @@ function homeView() {
 function pastItem(h) {
   const win = (h.teams || []).filter(t => Number(t.place) === 1).map(t => t.name).join(' & ');
   return `<a class="item" href="#past-${esc(h.id)}"><span class="txt"><b>${esc(h.topic)}</b>
-    <span class="s">${win ? `Won by ${esc(win)}` : esc((h.teams || []).map(t => t.name).join(', '))}${h.date ? ' · ' + esc(h.date) : ''}</span></span></a>`;
+    <span class="s">${win ? `Won by ${esc(win)}` : esc((h.teams || []).map(t => t.name).join(', '))}${h.date ? ' · ' + esc(h.date) : ''}</span></span>${h.verdict ? '<span class="badge">Claude\'s verdict</span>' : ''}</a>`;
 }
 
 function newView() {
@@ -397,29 +443,35 @@ function votingView(g) {
       <h2>Rank the mountains</h2>
       ${ballot}
       ${host ? `<div class="row"><button data-act="reveal" ${voted.size ? '' : 'disabled'}>${S.confirm === 'reveal' ? 'Tap again to reveal anyway' : 'Reveal the results'}</button></div>` : ''}
-      ${msgLine()}
+      ${host ? '' : msgLine()}
     </section>
+    ${host ? `<div style="margin-top:18px">${claudePanel('Or let Claude call it', 'Skip the ballots: ask Claude to rank the mountains, paste its answer and make it final. The write-up is saved with the game.')}</div>` : ''}
     <h3 class="sec">The finished mountains</h3>
     ${teamCards(g)}`;
 }
 
 function resultsView(g) {
   const res = g.results || [];
-  const rows = res.map(r => ({ name: r.name, photo: g.players.find(p => p.uid === r.uid)?.photo, sub: `${r.points} pts` }));
+  const byClaude = g.rankedBy === 'claude';
+  const rows = res.map(r => ({ name: r.name, photo: g.players.find(p => p.uid === r.uid)?.photo, sub: r.points != null ? `${r.points} pts` : '' }));
   const ballots = S.ballots || [];
-  const table = `<div class="scroll"><table><thead><tr><th>Place</th><th>Drafter</th><th class="n">Points</th><th class="n">1st votes</th></tr></thead><tbody>
+  const table = byClaude ? `<div class="scroll"><table><thead><tr><th>Place</th><th>Drafter</th></tr></thead><tbody>
+    ${res.map(r => `<tr><td>${ord(r.place)}</td><td><a href="#player-${esc(slug(r.name))}">${esc(r.name)}</a></td></tr>`).join('')}</tbody></table></div>`
+    : `<div class="scroll"><table><thead><tr><th>Place</th><th>Drafter</th><th class="n">Points</th><th class="n">1st votes</th></tr></thead><tbody>
     ${res.map(r => `<tr><td>${ord(r.place)}</td><td><a href="#player-${esc(slug(r.name))}">${esc(r.name)}</a></td><td class="n">${r.points}</td><td class="n">${r.firsts}</td></tr>`).join('')}</tbody></table></div>`;
   const maxK = Math.max(0, ...ballots.map(b => (b.ranking || []).length));
   const ballotTable = ballots.length ? `<h3 class="sec">Every ballot</h3><div class="scroll"><table><thead><tr><th>Voter</th>${Array.from({ length: maxK }, (_, i) => `<th>${ord(i + 1)}</th>`).join('')}</tr></thead><tbody>
     ${ballots.map(b => `<tr><td><b>${esc(pName(g, b.uid))}</b></td>${(b.ranking || []).map(uid => `<td>${esc(pName(g, uid))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '';
   return `<section class="card stack center">
-      <span class="lbl">Final results</span>
+      <span class="lbl">${byClaude ? 'Final results · ranked by Claude' : 'Final results'}</span>
       <h2 class="bungee" style="font-size:clamp(28px,5vw,40px)">${esc(res[0]?.name || '')} carves the mountain</h2>
       ${podium(rows, true)}
     </section>
+    ${g.verdict ? `<div style="margin-top:18px">${verdictCard(g.verdict, true)}</div>` : ''}
     <h3 class="sec">Standings</h3>${table}
     <h3 class="sec">The mountains</h3>${teamCards(g, { byPlace: true })}
     ${ballotTable}
+    ${isHost(g) ? `<details class="tools"><summary>${g.verdict ? 'Redo the final ranking with Claude' : 'Replace the votes with Claude\'s ranking'}</summary><div style="padding-top:10px">${claudePanel('Let Claude call it', 'This replaces the current final ranking for this game and updates the leaderboard.')}</div></details>` : ''}
     <div class="row" style="margin-top:24px"><a class="btn sun" href="#leaders">All-time leaderboard</a>${S.user ? '<a class="btn ghost" href="#new">Host another</a>' : ''}</div>`;
 }
 
@@ -506,8 +558,11 @@ function pastDetail(h) {
     <div class="board">${teams.map((t, k) => `<article class="mon ${ranked && Number(t.place) === 1 ? 'gold' : ''}">
       <header><span class="seed">${k + 1}</span><b><a href="#player-${esc(slug(t.name))}" style="text-decoration:none">${esc(t.name)}</a></b>${Number(t.place) > 0 ? `<span class="place">${ord(Number(t.place))}</span>` : ''}</header>
       <ol>${(t.picks || []).map((p, i) => `<li><span class="pk">#${i + 1}</span><span class="t">${esc(p)}</span></li>`).join('')}</ol></article>`).join('')}</div>
-    ${h.gameId ? `<p style="margin-top:18px"><a class="btn ghost" href="#game-${esc(h.gameId)}">See every ballot</a></p>` : ''}
-    ${isAdmin() ? `<details class="tools"><summary>Admin tools</summary><div class="row" style="padding-top:10px"><button class="ghost" data-act="delpast" data-id="${esc(h.id)}">${S.confirm === 'delpast' ? 'Tap again to delete' : 'Delete from the archive'}</button></div></details>` : ''}`;
+    ${h.verdict ? `<div style="margin-top:18px">${verdictCard(h.verdict, true)}</div>` : ''}
+    ${h.gameId && h.rankedBy !== 'claude' ? `<p style="margin-top:18px"><a class="btn ghost" href="#game-${esc(h.gameId)}">See every ballot</a></p>` : ''}
+    ${isAdmin() ? `<details class="tools"><summary>Admin tools</summary><div class="stack" style="padding-top:10px">
+      ${claudePanel(h.verdict ? 'Replace Claude\'s verdict' : 'Add Claude\'s verdict', 'Paste Claude\'s ranking and write-up for this game. Making it final saves the write-up and sets the finishing order.')}
+      <div class="row"><button class="ghost" data-act="delpast" data-id="${esc(h.id)}">${S.confirm === 'delpast' ? 'Tap again to delete' : 'Delete from the archive'}</button></div></div></details>` : ''}`;
 }
 
 function profileView() {
@@ -587,9 +642,9 @@ function tvView() {
     foot = `<span class="tv-votes">${voters.map(p => `<span class="vchip ${voted.has(p.uid) ? 'done' : ''}">${esc(p.name)} · ${voted.has(p.uid) ? 'voted' : 'ranking'}</span>`).join('')}</span>`;
   } else {
     const res = g.results || [];
-    box = `<div class="tv-clock gold"><span class="lbl">Final results</span><b>${esc(res[0]?.name || '')}</b><span>carves the mountain</span></div>`;
+    box = `<div class="tv-clock gold"><span class="lbl">${g.rankedBy === 'claude' ? 'Final results · ranked by Claude' : 'Final results'}</span><b>${esc(res[0]?.name || '')}</b><span>carves the mountain</span></div>`;
     board = tvBoard(g, res.length ? res.map(r => r.uid) : g.order);
-    foot = `<span class="tv-votes">${res.map(r => `<span class="vchip ${r.place === 1 ? 'done' : ''}">${ord(r.place)} ${esc(r.name)} · ${r.points} pts</span>`).join('')}</span>`;
+    foot = `<span class="tv-votes">${res.map(r => `<span class="vchip ${r.place === 1 ? 'done' : ''}">${ord(r.place)} ${esc(r.name)}${r.points != null ? ` · ${r.points} pts` : ''}</span>`).join('')}</span>`;
   }
   const qrFoot = g.status !== 'lobby' && qr ? `<span class="tv-follow">${qr}<span>Follow along</span></span>` : '';
   return `${corner}<header class="tv-head">${title}${box}</header>${board}<footer class="tv-foot">${foot}${qrFoot}</footer>`;
@@ -652,6 +707,7 @@ setInterval(tick, 1000);
 const gref = () => doc(fs, 'games', S.game.id);
 
 app.addEventListener('input', e => {
+  if (e.target.id === 'verdict') { S.verdictText = e.target.value; return; }
   if (e.target.id === 'ans' || e.target.id === 'ans2') {
     S.draftText = e.target.value;
     const other = $(e.target.id === 'ans' ? 'ans2' : 'ans');
@@ -810,6 +866,51 @@ app.addEventListener('click', async e => {
       });
       await updateDoc(gref(), { status: 'results', results, revealedAt: Date.now() });
     });
+  }
+  if (a === 'copyprompt') {
+    const ctx = claudeCtx(); if (!ctx) return;
+    try { await navigator.clipboard.writeText(rankingPrompt(ctx.topic, ctx.teams)); toast('Copied. Paste it into Claude.'); }
+    catch (err) { say('Couldn\'t copy. Open "Show the text instead" and copy it from there.', true); render(); }
+    return;
+  }
+  if (a === 'parse') {
+    const ctx = claudeCtx(); if (!ctx) return;
+    const text = ($('verdict')?.value || S.verdictText || '').trim();
+    S.verdictText = text;
+    if (!text) { say('Paste Claude\'s answer first.', true); return render(); }
+    const { order, missing } = parseRanking(text, ctx.teams);
+    S.claudeRank = order.concat(missing); S.claudeMissing = missing; say('');
+    return render();
+  }
+  if (a === 'mv') {
+    const i = Number(b.dataset.i), j = i + Number(b.dataset.d);
+    if (!S.claudeRank || j < 0 || j >= S.claudeRank.length) return;
+    const r = S.claudeRank.slice(); [r[i], r[j]] = [r[j], r[i]]; S.claudeRank = r;
+    return render();
+  }
+  if (a === 'finalize') {
+    const ctx = claudeCtx();
+    if (!ctx || !S.claudeRank) return;
+    if (!armConfirm('finalize')) return;
+    const order = S.claudeRank.slice(), verdict = S.verdictText.slice(0, 20000);
+    const placeOf = id => order.indexOf(id) + 1;
+    await act(async () => {
+      if (ctx.kind === 'game') {
+        const g = S.game;
+        const results = order.map((uid, i) => ({ uid, name: pName(g, uid), points: null, firsts: 0, place: i + 1 }));
+        await setDoc(doc(fs, 'history', g.id), {
+          topic: g.topic, date: fmtDate(g.created || Date.now()), createdAt: g.created || Date.now(), gameId: g.id, rankedBy: 'claude', verdict,
+          teams: results.map(r => ({ name: r.name, uid: r.uid, place: r.place, points: null, picks: ctx.teams.find(t => t.id === r.uid).picks }))
+        });
+        await updateDoc(gref(), { status: 'results', results, rankedBy: 'claude', verdict, revealedAt: Date.now() });
+      } else {
+        const h = S.history.find(x => x.id === ctx.id);
+        const teams = (h.teams || []).map(t => ({ ...t, place: placeOf(keyOf(t.name)) || t.place || 0, points: null }));
+        await updateDoc(doc(fs, 'history', h.id), { teams, verdict, rankedBy: 'claude' });
+      }
+      S.claudeRank = null; S.claudeMissing = []; S.verdictText = '';
+    }, 'Final ranking saved.');
+    return;
   }
   if (a === 'delpast') {
     if (!armConfirm('delpast')) return;
