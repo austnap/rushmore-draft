@@ -14,6 +14,20 @@ Friends sign in with Google, join a lobby, snake-draft their Mount Rushmore, the
 6. The host taps **Reveal**. Rankings are scored with Borda points: with 5 teams ranked, 1st gets 5 points and last gets 1. Ties go to whoever has more first-place votes.
 7. The results go into **Past games** and the **Leaderboard**, along with every ballot.
 
+## Showing it on a TV
+
+Your phone stays your controller: join, pick and run host tools there. Put the game on the TV from a second device (a laptop, iPad or Apple TV browser) by opening:
+
+**https://rushmore.austin-napierski.com/#tv**
+
+- No sign-in needed on the TV device.
+- It follows whichever game is live and switches to the next one on its own.
+- Everyone's picks are on one screen at once, sized to the display, with no scrolling.
+- The lobby shows a big QR code so people can join from their phones.
+- It keeps the screen awake where the browser allows it.
+
+To pin the TV to one game, use the **Show on TV** button on that game's page.
+
 ## One-time setup
 
 ### 1. Point the subdomain at GitHub
